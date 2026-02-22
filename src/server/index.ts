@@ -17,6 +17,8 @@ import {
 import { toolManifest } from './tool-manifest.js'
 import { adaptTools, createWsSendToolCall } from './tool-adapter.js'
 import type { ClientMessage, ServerMessage } from './ws-protocol.js'
+import type { FairyName } from './fairy-config.js'
+import { shouldUseFairies, executeFairyPipeline } from './orchestrator.js'
 
 const PORT = parseInt(process.env.WS_PORT ?? '3001', 10)
 const MODEL_PATTERN = process.env.PI_MODEL ?? Bun.argv[2] ?? '' // e.g. "openai-codex/gpt-5.3-codex:spark"
@@ -26,6 +28,9 @@ const MODEL_PATTERN = process.env.PI_MODEL ?? Bun.argv[2] ?? '' // e.g. "openai-
 let _activeWs: any = null
 let session: AgentSession | null = null
 let latestCanvasContext = ''
+
+/** Tracks the currently active fairy (null when not in fairy pipeline) */
+const currentFairyRef: { current: FairyName | null } = { current: null }
 
 // ── Tool wiring ────────────────────────────────────────────────
 
@@ -94,6 +99,9 @@ async function initSession() {
 
   // Subscribe to session events and relay to browser
   session.subscribe((event: AgentSessionEvent) => {
+    // Get current fairy for tagging (null when not in fairy pipeline)
+    const fairy = currentFairyRef.current ?? undefined
+
     switch (event.type) {
       case 'turn_start':
         send({ type: 'turn_start' })
@@ -103,18 +111,21 @@ async function initSession() {
         // Stream text deltas to the browser
         const assistantEvent = (event as any).assistantMessageEvent
         if (assistantEvent?.type === 'text_delta') {
-          send({ type: 'text', content: assistantEvent.delta, done: false })
+          send({ type: 'text', content: assistantEvent.delta, done: false, fairy })
         }
         break
       }
 
       case 'message_end': {
-        send({ type: 'text', content: '', done: true })
+        send({ type: 'text', content: '', done: true, fairy })
         break
       }
 
       case 'turn_end':
-        send({ type: 'turn_end' })
+        // Only send turn_end if NOT in fairy pipeline (orchestrator manages the flow)
+        if (!currentFairyRef.current) {
+          send({ type: 'turn_end' })
+        }
         break
 
       default:
@@ -175,18 +186,36 @@ const server = Bun.serve({
               return
             }
 
-            // Build prompt with canvas context
-            let prompt = msg.text
-            if (latestCanvasContext) {
-              prompt = `[Canvas Context]\n${latestCanvasContext}\n\n[User Message]\n${msg.text}`
-            }
-
             try {
-              await session.prompt(prompt)
+              if (shouldUseFairies(msg.text)) {
+                // Multi-fairy pipeline
+                console.log('[pi-tldraw] 🧚 Using fairy pipeline for:', msg.text.substring(0, 60))
+                send({ type: 'turn_start' })
+
+                await executeFairyPipeline(
+                  session,
+                  msg.text,
+                  latestCanvasContext,
+                  send,
+                  currentFairyRef,
+                )
+
+                send({ type: 'turn_end' })
+              } else {
+                // Single-agent mode (original behavior)
+                let prompt = msg.text
+                if (latestCanvasContext) {
+                  prompt = `[Canvas Context]\n${latestCanvasContext}\n\n[User Message]\n${msg.text}`
+                }
+                await session.prompt(prompt)
+              }
             } catch (err) {
               const errMsg = err instanceof Error ? err.message : String(err)
               console.error('[pi-tldraw] Prompt error:', errMsg)
               send({ type: 'error', message: errMsg })
+
+              // Clear fairy ref on error
+              currentFairyRef.current = null
 
               // If the session is in a bad state, try to recreate it
               if (errMsg.includes('session') || errMsg.includes('closed') || errMsg.includes('aborted')) {

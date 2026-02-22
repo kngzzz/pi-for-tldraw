@@ -2,9 +2,16 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import type { Editor } from 'tldraw'
 import { toolRegistry } from '../tools/registry'
 import { ToolCallDisplay } from './ToolCallDisplay'
-import { AgentCursor } from '../agent/cursor'
+import { AgentCursor, FAIRY_IDENTITIES, DEFAULT_IDENTITY } from '../agent/cursor'
 import type { ChatMessage, ToolCallEntry } from '../tools/types'
-import type { ClientMessage, ServerMessage } from '../server/ws-protocol'
+import type { ClientMessage, ServerMessage, FairyName } from '../server/ws-protocol'
+
+/** Fairy display config for UI elements */
+const FAIRY_DISPLAY: Record<FairyName, { emoji: string; name: string; color: string }> = {
+  wire: { emoji: '🔷', name: 'Wire', color: '#3B82F6' },
+  spark: { emoji: '✨', name: 'Spark', color: '#F97316' },
+  pixel: { emoji: '🔍', name: 'Pixel', color: '#22C55E' },
+}
 
 interface SidebarProps {
   editor: Editor | null
@@ -84,6 +91,7 @@ export function Sidebar({ editor }: SidebarProps) {
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [connected, setConnected] = useState(false)
+  const [activeFairy, setActiveFairy] = useState<FairyName | null>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const wsRef = useRef<WebSocket | null>(null)
   const reconnectAttempt = useRef(0)
@@ -162,6 +170,52 @@ export function Sidebar({ editor }: SidebarProps) {
           cursorRef.current?.setMessage('Thinking...')
           break
 
+        case 'fairy_start': {
+          const fairy = msg.fairy
+          const display = FAIRY_DISPLAY[fairy]
+          setActiveFairy(fairy)
+
+          // Reset streaming for this fairy phase
+          streamingTextRef.current = ''
+          streamingMsgIdRef.current = null
+
+          // Swap cursor identity to the fairy
+          if (cursorRef.current) {
+            const identity = FAIRY_IDENTITIES[fairy]
+            // Brief hide for visual transition
+            cursorRef.current.hide()
+            cursorRef.current.setIdentity(identity.name, identity.color)
+            cursorRef.current.show()
+            cursorRef.current.setMessage(msg.task)
+          }
+
+          // Add fairy phase divider to chat
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: genId(),
+              role: 'system',
+              content: `${display.emoji} ${display.name} — ${msg.task}`,
+              fairy,
+            },
+          ])
+          break
+        }
+
+        case 'fairy_end': {
+          const fairy = msg.fairy
+          const display = FAIRY_DISPLAY[fairy]
+          setActiveFairy(null)
+
+          // Clear streaming state between fairy phases
+          streamingTextRef.current = ''
+          streamingMsgIdRef.current = null
+
+          // Brief cursor transition
+          cursorRef.current?.setMessage('')
+          break
+        }
+
         case 'text': {
           if (msg.content) {
             streamingTextRef.current += msg.content
@@ -172,7 +226,12 @@ export function Sidebar({ editor }: SidebarProps) {
               streamingMsgIdRef.current = msgId
               setMessages((prev) => [
                 ...prev,
-                { id: msgId, role: 'assistant', content: streamingTextRef.current },
+                {
+                  id: msgId,
+                  role: 'assistant',
+                  content: streamingTextRef.current,
+                  fairy: msg.fairy,
+                },
               ])
             } else {
               // Update existing streaming message
@@ -202,7 +261,7 @@ export function Sidebar({ editor }: SidebarProps) {
             break
           }
 
-          // Show tool call in chat
+          // Show tool call in chat with fairy attribution
           const toolCall: ToolCallEntry = {
             id: msg.callId,
             name: msg.name,
@@ -217,6 +276,7 @@ export function Sidebar({ editor }: SidebarProps) {
               role: 'system',
               content: '',
               toolCalls: [toolCall],
+              fairy: msg.fairy,
             },
           ])
 
@@ -259,6 +319,13 @@ export function Sidebar({ editor }: SidebarProps) {
 
         case 'turn_end':
           setLoading(false)
+          setActiveFairy(null)
+
+          // Reset cursor to default identity
+          if (cursorRef.current) {
+            cursorRef.current.setIdentity(DEFAULT_IDENTITY.name, DEFAULT_IDENTITY.color)
+          }
+
           // Hide cursor after a brief delay so the user sees it complete
           cursorRef.current?.setMessage('')
           hideTimerRef.current = setTimeout(() => {
@@ -269,6 +336,7 @@ export function Sidebar({ editor }: SidebarProps) {
 
         case 'error':
           setLoading(false)
+          setActiveFairy(null)
           setMessages((prev) => [
             ...prev,
             { id: genId(), role: 'system', content: `Error: ${msg.message}` },
@@ -368,6 +436,28 @@ export function Sidebar({ editor }: SidebarProps) {
     sendWs({ type: 'message', text })
   }, [input, loading, connected, editor, sendWs])
 
+  // ── Fairy phase indicator bar ──────────────────────────────
+
+  const fairyBar = activeFairy ? (
+    <div
+      style={{
+        padding: '6px 12px',
+        background: `${FAIRY_DISPLAY[activeFairy].color}18`,
+        borderBottom: `2px solid ${FAIRY_DISPLAY[activeFairy].color}`,
+        fontSize: '0.8em',
+        fontWeight: 600,
+        color: FAIRY_DISPLAY[activeFairy].color,
+        display: 'flex',
+        alignItems: 'center',
+        gap: '6px',
+      }}
+    >
+      <span>{FAIRY_DISPLAY[activeFairy].emoji}</span>
+      <span>{FAIRY_DISPLAY[activeFairy].name}</span>
+      <span style={{ opacity: 0.7, fontWeight: 400 }}>is working...</span>
+    </div>
+  ) : null
+
   return (
     <>
       <div className="sidebar-header">
@@ -385,18 +475,48 @@ export function Sidebar({ editor }: SidebarProps) {
         </span>
       </div>
 
+      {fairyBar}
+
       <div className="messages-area">
-        {messages.map((msg) => (
-          <div key={msg.id}>
-            {msg.toolCalls?.map((tc) => (
-              <ToolCallDisplay key={tc.id} toolCall={tc} />
-            ))}
-            {msg.content && (
-              <div className={`message ${msg.role}`}>{msg.content}</div>
-            )}
-          </div>
-        ))}
-        {loading && (
+        {messages.map((msg) => {
+          // Fairy phase divider styling
+          const isFairyDivider = msg.role === 'system' && msg.fairy
+          const fairyDisplay = msg.fairy && msg.fairy in FAIRY_DISPLAY
+            ? FAIRY_DISPLAY[msg.fairy as FairyName]
+            : null
+
+          return (
+            <div key={msg.id}>
+              {msg.toolCalls?.map((tc) => (
+                <ToolCallDisplay key={tc.id} toolCall={tc} />
+              ))}
+              {msg.content && (
+                <div
+                  className={`message ${msg.role}`}
+                  style={
+                    isFairyDivider && fairyDisplay
+                      ? {
+                          borderLeft: `3px solid ${fairyDisplay.color}`,
+                          background: `${fairyDisplay.color}10`,
+                          color: fairyDisplay.color,
+                          fontWeight: 600,
+                          fontSize: '0.85em',
+                          padding: '6px 10px',
+                        }
+                      : msg.fairy && msg.role === 'assistant' && fairyDisplay
+                        ? {
+                            borderLeft: `2px solid ${fairyDisplay.color}40`,
+                          }
+                        : undefined
+                  }
+                >
+                  {msg.content}
+                </div>
+              )}
+            </div>
+          )
+        })}
+        {loading && !activeFairy && (
           <div className="message system">
             Thinking<span className="loading-dots"></span>
           </div>

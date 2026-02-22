@@ -6,6 +6,28 @@
 
 import type { Editor, VecModel } from 'tldraw'
 import { InstancePresenceRecordType } from '@tldraw/tlschema'
+import type { FairyName } from '../server/ws-protocol'
+
+/** Fairy identity for cursor swapping */
+export interface FairyIdentity {
+  name: string
+  color: string
+  emoji: string
+}
+
+/** Map of fairy names to cursor identities */
+export const FAIRY_IDENTITIES: Record<FairyName, FairyIdentity> = {
+  wire: { name: 'Wire 🔷', color: '#3B82F6', emoji: '🔷' },
+  spark: { name: 'Spark ✨', color: '#F97316', emoji: '✨' },
+  pixel: { name: 'Pixel 🔍', color: '#22C55E', emoji: '🔍' },
+}
+
+/** Default cursor identity (non-fairy mode) */
+export const DEFAULT_IDENTITY: FairyIdentity = {
+  name: 'Pi',
+  color: '#BD54C6',
+  emoji: '🧚',
+}
 
 export class AgentCursor {
   private editor: Editor
@@ -67,6 +89,27 @@ export class AgentCursor {
         lastActivityTimestamp: Date.now(),
       }])
     })
+  }
+
+  /**
+   * Swap the cursor identity (name and color).
+   * Used for fairy transitions — changes the visible cursor identity
+   * without recreating it.
+   */
+  setIdentity(name: string, color: string) {
+    this.presence = {
+      ...this.presence,
+      userName: name,
+      color,
+    }
+    if (this.visible) {
+      this.editor.store.mergeRemoteChanges(() => {
+        this.editor.store.put([{
+          ...this.presence,
+          lastActivityTimestamp: Date.now(),
+        }])
+      })
+    }
   }
 
   /** Animate the cursor to a target position with ease-out cubic */

@@ -26,4 +26,6 @@ export interface ChatMessage {
   role: 'user' | 'assistant' | 'system'
   content: string
   toolCalls?: ToolCallEntry[]
+  /** Which fairy generated this message (for visual attribution) */
+  fairy?: string
 }
