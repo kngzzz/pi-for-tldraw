@@ -4,7 +4,7 @@ An AI agent that controls a [tldraw](https://tldraw.com) infinite canvas through
 
 Built with [Pi SDK](https://github.com/badlogic/pi-mono) by [@badlogicgames](https://x.com/badlogicgames). Inspired by [tldraw Fairies](https://x.com/tldraw/status/2002113715043467509) 🧚
 
-https://github.com/user-attachments/assets/placeholder-demo-video
+![Pi for tldraw demo — Lunar New Year greeting card](docs/demo.gif)
 
 ## Features
 
