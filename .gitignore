@@ -1,0 +1,15 @@
+node_modules
+dist
+.vite
+*.local
+.DS_Store
+.env
+.env.*
+
+# Internal docs — not shipped
+TODO-*.md
+TLDRAW_SDK_REFERENCE.md
+
+# Build artifacts
+tsconfig.tsbuildinfo
+.codegraph/
