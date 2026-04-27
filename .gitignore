@@ -13,3 +13,4 @@ TLDRAW_SDK_REFERENCE.md
 # Build artifacts
 tsconfig.tsbuildinfo
 .codegraph/
+.pi/generated-assets/

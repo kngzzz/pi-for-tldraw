@@ -8,6 +8,7 @@ export interface ToolSchema {
   name: string
   description: string
   parameters: Record<string, unknown> // JSON Schema object
+  timeoutMs?: number
 }
 
 export const toolManifest: ToolSchema[] = [
@@ -438,6 +439,68 @@ export const toolManifest: ToolSchema[] = [
       type: 'object',
       properties: {},
       required: [],
+    },
+  },
+  {
+    name: 'generate_storyboard_images',
+    description:
+      'Generate one or more storyboard panel images from prompts, save them as server-hosted canvas assets, and place them on the tldraw canvas. Use this for visual storyboards, shot concepts, cinematic panels, or image-backed scene beats.',
+    timeoutMs: 180_000,
+    parameters: {
+      type: 'object',
+      properties: {
+        panels: {
+          type: 'array',
+          description: 'Storyboard panels to generate and place on the canvas.',
+          minItems: 1,
+          maxItems: 6,
+          items: {
+            type: 'object',
+            properties: {
+              prompt: {
+                type: 'string',
+                description: 'Visual prompt for this panel image.',
+              },
+              caption: {
+                type: 'string',
+                description: 'Optional caption to place below the generated image.',
+              },
+              x: { type: 'number', description: 'Canvas X position for the image.' },
+              y: { type: 'number', description: 'Canvas Y position for the image.' },
+              width: { type: 'number', description: 'Displayed image width on the canvas.' },
+              height: { type: 'number', description: 'Displayed image height on the canvas.' },
+              shotType: {
+                type: 'string',
+                description: 'Optional shot type, such as close-up, wide shot, insert, or over-the-shoulder.',
+              },
+              cameraAngle: {
+                type: 'string',
+                description: 'Optional camera angle, such as low angle, eye level, overhead, or dutch angle.',
+              },
+              mood: {
+                type: 'string',
+                description: 'Optional mood or lighting direction.',
+              },
+            },
+            required: ['prompt', 'x', 'y'],
+          },
+        },
+        stylePrompt: {
+          type: 'string',
+          description: 'Shared visual style for all generated panels.',
+        },
+        aspectRatio: {
+          type: 'string',
+          enum: ['1:1', '4:3', '16:9', '9:16'],
+          description: 'Image aspect ratio. Default: 16:9.',
+        },
+        quality: {
+          type: 'string',
+          enum: ['low', 'medium', 'high', 'auto'],
+          description: 'Image generation quality. Default: auto.',
+        },
+      },
+      required: ['panels'],
     },
   },
 ]

@@ -67,6 +67,23 @@ function extractToolPosition(
     }
   }
 
+  // generate_storyboard_images: use position of first requested panel
+  if (toolName === 'generate_storyboard_images' && Array.isArray(params.panels)) {
+    const first = params.panels[0] as Record<string, unknown> | undefined
+    if (first && typeof first.x === 'number' && typeof first.y === 'number') {
+      return { x: first.x, y: first.y }
+    }
+  }
+
+  if (
+    toolName === 'generate_storyboard_images' &&
+    typeof params.prompt === 'string' &&
+    typeof params.x === 'number' &&
+    typeof params.y === 'number'
+  ) {
+    return { x: params.x, y: params.y }
+  }
+
   // draw_freehand: use first waypoint
   if (toolName === 'draw_freehand' && Array.isArray(params.points)) {
     const first = params.points[0] as { x: number; y: number } | undefined
@@ -79,6 +96,7 @@ function extractToolPosition(
 const WS_URL = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`
 const RECONNECT_BASE_MS = 1000
 const RECONNECT_MAX_MS = 16000
+const CONNECTED_MESSAGE = 'Connected to Pi server. Ask me anything about the canvas!'
 
 export function Sidebar({ editor }: SidebarProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -143,14 +161,18 @@ export function Sidebar({ editor }: SidebarProps) {
           setMessages((prev) => {
             // Replace the "connecting" system message
             const filtered = prev.filter(
-              (m) => !(m.role === 'system' && m.content.includes('Connecting')),
+              (m) =>
+                !(
+                  m.role === 'system' &&
+                  (m.content.includes('Connecting') || m.content === CONNECTED_MESSAGE)
+                ),
             )
             return [
               ...filtered,
               {
                 id: genId(),
                 role: 'system',
-                content: 'Connected to Pi server. Ask me anything about the canvas!',
+                content: CONNECTED_MESSAGE,
               },
             ]
           })
