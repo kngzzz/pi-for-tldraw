@@ -19,12 +19,14 @@ import { adaptTools, createWsSendToolCall } from './tool-adapter.js'
 import type { ClientMessage, ServerMessage } from './ws-protocol.js'
 import type { FairyName } from './fairy-config.js'
 import { shouldUseFairies, executeFairyPipeline } from './orchestrator.js'
+import { handleGenerateImageRequest, serveGeneratedAsset } from './image-service.js'
 
 const PORT = parseInt(process.env.WS_PORT ?? '3001', 10)
 const MODEL_PATTERN = process.env.PI_MODEL ?? Bun.argv[2] ?? '' // e.g. "openai-codex/gpt-5.3-codex:spark"
 
 // ── State ──────────────────────────────────────────────────────
 
+const connectedClients = new Set<any>()
 let _activeWs: any = null
 let session: AgentSession | null = null
 let latestCanvasContext = ''
@@ -47,9 +49,27 @@ const piTools: ToolDefinition[] = adaptTools(toolManifest, sendToolCall)
 // ── Helpers ────────────────────────────────────────────────────
 
 function send(msg: ServerMessage) {
-  if (_activeWs) {
-    _activeWs.send(JSON.stringify(msg))
+  sendTo(_activeWs, msg)
+}
+
+function sendTo(ws: any, msg: ServerMessage) {
+  if (ws) {
+    ws.send(JSON.stringify(msg))
   }
+}
+
+function setActiveWs(ws: any) {
+  if (connectedClients.has(ws)) {
+    _activeWs = ws
+  }
+}
+
+function pickFallbackClient() {
+  let fallback: any = null
+  for (const client of connectedClients) {
+    fallback = client
+  }
+  return fallback
 }
 
 // ── Session setup ──────────────────────────────────────────────
@@ -62,8 +82,7 @@ async function initSession() {
   if (MODEL_PATTERN) {
     try {
       const authStorage = AuthStorage.create()
-      const modelRegistry = new ModelRegistry(authStorage)
-      await modelRegistry.loadModels()
+      const modelRegistry = ModelRegistry.create(authStorage)
       const all = modelRegistry.getAvailable()
       // Match by id containing the pattern, or provider/id exact match
       const match = all.find((m: any) => {
@@ -88,7 +107,7 @@ async function initSession() {
   const settingsManager = SettingsManager.inMemory()
 
   const result = await createAgentSession({
-    tools: [], // No built-in tools (read, bash, etc.) — we only use canvas tools
+    noTools: 'builtin', // No built-in tools (read, bash, etc.) — we only use canvas tools
     customTools: piTools,
     cwd: process.cwd(),
     settingsManager,
@@ -143,7 +162,7 @@ async function initSession() {
 
 const server = Bun.serve({
   port: PORT,
-  fetch(req: Request, server: any) {
+  async fetch(req: Request, server: any) {
     const url = new URL(req.url)
     if (url.pathname === '/ws') {
       const upgraded = server.upgrade(req)
@@ -152,19 +171,27 @@ const server = Bun.serve({
       }
       return undefined
     }
+
+    if (url.pathname === '/api/images/generate' && req.method === 'POST') {
+      return handleGenerateImageRequest(req)
+    }
+
+    if (url.pathname.startsWith('/generated-assets/')) {
+      return serveGeneratedAsset(url.pathname)
+    }
+
     return new Response('Pi for tldraw server. Connect via WebSocket at /ws', {
       status: 200,
     })
   },
   websocket: {
     open(ws: any) {
-      if (_activeWs) {
-        console.log('[pi-tldraw] Replacing existing WS connection')
-        try { _activeWs.close(1000, 'Replaced by new connection') } catch {}
+      connectedClients.add(ws)
+      if (!_activeWs) {
+        _activeWs = ws
       }
-      _activeWs = ws
-      console.log('[pi-tldraw] Browser connected')
-      send({ type: 'ready' })
+      console.log(`[pi-tldraw] Browser connected (${connectedClients.size} client${connectedClients.size === 1 ? '' : 's'})`)
+      sendTo(ws, { type: 'ready' })
     },
 
     async message(ws: any, raw: string | Buffer) {
@@ -173,6 +200,7 @@ const server = Bun.serve({
 
         switch (msg.type) {
           case 'canvas_context':
+            setActiveWs(ws)
             latestCanvasContext = msg.context
             break
 
@@ -181,8 +209,9 @@ const server = Bun.serve({
             break
 
           case 'message': {
+            setActiveWs(ws)
             if (!session) {
-              send({ type: 'error', message: 'Session not initialized' })
+              sendTo(ws, { type: 'error', message: 'Session not initialized' })
               return
             }
 
@@ -240,10 +269,11 @@ const server = Bun.serve({
     },
 
     close(ws: any) {
+      connectedClients.delete(ws)
       if (_activeWs === ws) {
-        _activeWs = null
-        console.log('[pi-tldraw] Browser disconnected')
+        _activeWs = pickFallbackClient()
       }
+      console.log(`[pi-tldraw] Browser disconnected (${connectedClients.size} client${connectedClients.size === 1 ? '' : 's'})`)
     },
   },
 })

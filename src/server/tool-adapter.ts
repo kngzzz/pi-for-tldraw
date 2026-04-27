@@ -16,6 +16,7 @@ export type SendToolCall = (
   name: string,
   params: Record<string, unknown>,
   signal?: AbortSignal,
+  options?: { timeoutMs?: number },
 ) => Promise<{ success: boolean; data?: unknown; error?: string }>
 
 /**
@@ -50,7 +51,9 @@ function adaptSingleTool(
       _ctx: ExtensionContext,
     ): Promise<AgentToolResult<undefined>> {
       try {
-        const result = await sendToolCall(toolCallId, schema.name, params, signal)
+        const result = await sendToolCall(toolCallId, schema.name, params, signal, {
+          timeoutMs: schema.timeoutMs,
+        })
 
         if (result.success) {
           return {
@@ -97,6 +100,7 @@ export function createWsSendToolCall(
       name: string,
       params: Record<string, unknown>,
       signal?: AbortSignal,
+      options?: { timeoutMs?: number },
     ): Promise<{ success: boolean; data?: unknown; error?: string }> => {
       const ws = getWs()
       if (!ws) {
@@ -105,10 +109,11 @@ export function createWsSendToolCall(
 
       return new Promise((resolve) => {
         // Timeout
+        const timeoutMs = options?.timeoutMs ?? TOOL_CALL_TIMEOUT_MS
         const timer = setTimeout(() => {
           pendingCalls.delete(callId)
-          resolve({ success: false, error: `Tool call timed out after ${TOOL_CALL_TIMEOUT_MS}ms` })
-        }, TOOL_CALL_TIMEOUT_MS)
+          resolve({ success: false, error: `Tool call timed out after ${timeoutMs}ms` })
+        }, timeoutMs)
 
         // Abort signal
         if (signal) {

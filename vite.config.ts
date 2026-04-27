@@ -13,6 +13,12 @@ export default defineConfig({
         target: 'ws://localhost:3001',
         ws: true,
       },
+      '/api': {
+        target: 'http://localhost:3001',
+      },
+      '/generated-assets': {
+        target: 'http://localhost:3001',
+      },
     },
   },
 })

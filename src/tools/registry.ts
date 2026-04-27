@@ -19,6 +19,7 @@ import { createZoomToContentTool } from './zoom-to-content'
 import { createUndoTool, createRedoTool } from './undo-redo'
 import { createDrawFreehandTool } from './draw-freehand'
 import { createCaptureScreenshotTool } from './capture-screenshot'
+import { createGenerateStoryboardImagesTool } from './generate-storyboard-images'
 
 export class ToolRegistry {
   private tools: Map<string, ToolDefinition> = new Map()
@@ -80,6 +81,9 @@ export class ToolRegistry {
 
     // Screenshot tools
     this.register(createCaptureScreenshotTool())
+
+    // Image generation tools
+    this.register(createGenerateStoryboardImagesTool())
   }
 
   getToolDefinitions(): ToolDefinition[] {
